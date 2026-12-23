@@ -13,98 +13,206 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Auto-unzip & locate project root
+        id: locate
+        run: |
+          set -e
+          ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" | head -n 1 || true)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found zip: $ZIP_FILE"
+            mkdir -p _extracted
+            unzip -q -o "$ZIP_FILE" -d _extracted
+            SEARCH_DIR="_extracted"
+          else
+            echo "No .zip found, searching repository root"
+            SEARCH_DIR="."
+          fi
+          WEB_PKG=$(find "$SEARCH_DIR" -path "*/apps/customer-web/package.json" | head -n 1)
+          if [ -z "$WEB_PKG" ]; then
+            echo "ERROR: Could not find apps/customer-web/package.json"
+            find "$SEARCH_DIR" -maxdepth 4
+            exit 1
+          fi
+          ROOT_DIR=$(realpath "$(dirname "$WEB_PKG")/../..")
+          echo "root_dir=$ROOT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Detected project root: $ROOT_DIR"
+
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+
       - name: Install dependencies
-        run: npm install --workspaces --include-workspace-root
+        run: |
+          cd "${{ steps.locate.outputs.root_dir }}"
+          npm install --workspaces --include-workspace-root
+
       - name: Typecheck shared & customer-web
         run: |
+          cd "${{ steps.locate.outputs.root_dir }}"
           npm run typecheck:shared
           npm run typecheck:web
+
       - name: Build Customer Web
         env:
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: npm run build:web
+        run: |
+          cd "${{ steps.locate.outputs.root_dir }}"
+          npm run build:web
+
       - uses: actions/upload-artifact@v4
         with:
           name: customer-web-dist
-          path: apps/customer-web/dist
+          path: ${{ steps.locate.outputs.root_dir }}/apps/customer-web/dist
 
   build-flutter-android:
     name: Build Restaurant App (Android APK & AAB)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/restaurant-app
     steps:
       - uses: actions/checkout@v4
+
+      - name: Auto-unzip & locate Flutter app
+        id: locate
+        run: |
+          set -e
+          ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" | head -n 1 || true)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found zip: $ZIP_FILE"
+            mkdir -p _extracted
+            unzip -q -o "$ZIP_FILE" -d _extracted
+            SEARCH_DIR="_extracted"
+          else
+            echo "No .zip found, searching repository root"
+            SEARCH_DIR="."
+          fi
+          PUBSPEC=$(find "$SEARCH_DIR" -path "*/apps/restaurant-app/pubspec.yaml" | head -n 1)
+          if [ -z "$PUBSPEC" ]; then
+            PUBSPEC=$(find "$SEARCH_DIR" -name "pubspec.yaml" | head -n 1 || true)
+          fi
+          if [ -z "$PUBSPEC" ]; then
+            echo "ERROR: Could not find pubspec.yaml"
+            find "$SEARCH_DIR" -maxdepth 4
+            exit 1
+          fi
+          APP_DIR=$(realpath "$(dirname "$PUBSPEC")")
+          echo "app_dir=$APP_DIR" >> "$GITHUB_OUTPUT"
+          echo "Detected Flutter app dir: $APP_DIR"
+
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.24.5'
           channel: 'stable'
+
       - name: Ensure Android project scaffold
         run: |
+          cd "${{ steps.locate.outputs.app_dir }}"
           if [ ! -f android/gradlew ]; then
             flutter create . --platforms=android --org=com.restaurant.pos --project-name=restaurant_app
           fi
+
       - name: Get Flutter packages
-        run: flutter pub get
+        run: |
+          cd "${{ steps.locate.outputs.app_dir }}"
+          flutter pub get
+
       - name: Analyze Dart code
-        run: flutter analyze --no-fatal-infos
+        run: |
+          cd "${{ steps.locate.outputs.app_dir }}"
+          flutter analyze --no-fatal-infos
+
       - name: Build Release APK
         run: |
+          cd "${{ steps.locate.outputs.app_dir }}"
           flutter build apk --release \
             --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
             --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }} \
             --dart-define=CUSTOMER_WEB_URL=${{ secrets.CUSTOMER_WEB_URL }}
+
       - name: Build Release App Bundle (AAB)
         run: |
+          cd "${{ steps.locate.outputs.app_dir }}"
           flutter build appbundle --release \
             --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
             --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }} \
             --dart-define=CUSTOMER_WEB_URL=${{ secrets.CUSTOMER_WEB_URL }}
+
       - uses: actions/upload-artifact@v4
         with:
           name: restaurant-app-android-apk
-          path: apps/restaurant-app/build/app/outputs/flutter-apk/app-release.apk
+          path: ${{ steps.locate.outputs.app_dir }}/build/app/outputs/flutter-apk/app-release.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: restaurant-app-android-aab
-          path: apps/restaurant-app/build/app/outputs/bundle/release/app-release.aab
+          path: ${{ steps.locate.outputs.app_dir }}/build/app/outputs/bundle/release/app-release.aab
 
   build-flutter-ipados:
     name: Build Restaurant App (iPadOS / iOS)
     runs-on: macos-latest
-    defaults:
-      run:
-        working-directory: apps/restaurant-app
     steps:
       - uses: actions/checkout@v4
+
+      - name: Auto-unzip & locate Flutter app
+        id: locate
+        run: |
+          set -e
+          ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" | head -n 1 || true)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found zip: $ZIP_FILE"
+            mkdir -p _extracted
+            unzip -q -o "$ZIP_FILE" -d _extracted
+            SEARCH_DIR="_extracted"
+          else
+            echo "No .zip found, searching repository root"
+            SEARCH_DIR="."
+          fi
+          PUBSPEC=$(find "$SEARCH_DIR" -path "*/apps/restaurant-app/pubspec.yaml" | head -n 1)
+          if [ -z "$PUBSPEC" ]; then
+            PUBSPEC=$(find "$SEARCH_DIR" -name "pubspec.yaml" | head -n 1 || true)
+          fi
+          if [ -z "$PUBSPEC" ]; then
+            echo "ERROR: Could not find pubspec.yaml"
+            find "$SEARCH_DIR" -maxdepth 4
+            exit 1
+          fi
+          APP_DIR=$(realpath "$(dirname "$PUBSPEC")")
+          echo "app_dir=$APP_DIR" >> "$GITHUB_OUTPUT"
+          echo "Detected Flutter app dir: $APP_DIR"
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.24.5'
           channel: 'stable'
+
       - name: Ensure iOS/iPadOS project scaffold
         run: |
+          cd "${{ steps.locate.outputs.app_dir }}"
           if [ ! -d ios/Runner.xcodeproj ]; then
             flutter create . --platforms=ios --org=com.restaurant.pos --project-name=restaurant_app
           fi
+
       - name: Get Flutter packages
-        run: flutter pub get
+        run: |
+          cd "${{ steps.locate.outputs.app_dir }}"
+          flutter pub get
+
       - name: Build iPadOS Simulator App
         run: |
+          cd "${{ steps.locate.outputs.app_dir }}"
           flutter build ios --simulator \
             --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
             --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }} \
             --dart-define=CUSTOMER_WEB_URL=${{ secrets.CUSTOMER_WEB_URL }}
+
       - name: Build unsigned iPadOS/iOS IPA (no codesign)
         run: |
+          cd "${{ steps.locate.outputs.app_dir }}"
           flutter build ios --release --no-codesign \
             --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
             --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }} \
@@ -112,11 +220,13 @@ jobs:
           mkdir -p build/ios/ipa/Payload
           cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
           cd build/ios/ipa && zip -r ../restaurant-app-unsigned.ipa Payload
+
       - uses: actions/upload-artifact@v4
         with:
           name: restaurant-app-ipados-sim
-          path: apps/restaurant-app/build/ios/iphonesimulator/Runner.app
+          path: ${{ steps.locate.outputs.app_dir }}/build/ios/iphonesimulator/Runner.app
+
       - uses: actions/upload-artifact@v4
         with:
           name: restaurant-app-ipados-unsigned-ipa
-          path: apps/restaurant-app/build/ios/restaurant-app-unsigned.ipa
+          path: ${{ steps.locate.outputs.app_dir }}/build/ios/restaurant-app-unsigned.ipa
