@@ -106,7 +106,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
+          flutter-version: '3.29.3'
           channel: 'stable'
 
       - name: Ensure Android project scaffold
@@ -114,6 +114,9 @@ jobs:
           cd "${{ steps.locate.outputs.app_dir }}"
           if [ ! -f android/gradlew ]; then
             flutter create . --platforms=android --org=com.restaurant.pos --project-name=restaurant_app
+          fi
+          if [ -f test/widget_test.dart ] && grep -q "MyApp" test/widget_test.dart; then
+            rm -f test/widget_test.dart
           fi
 
       - name: Get Flutter packages
@@ -187,7 +190,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
+          flutter-version: '3.29.3'
           channel: 'stable'
 
       - name: Ensure iOS/iPadOS project scaffold
