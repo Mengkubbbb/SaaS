@@ -1,0 +1,122 @@
+name: Build Restaurant Platform
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-customer-web:
+    name: Build Customer Web (React + Vite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install dependencies
+        run: npm install --workspaces --include-workspace-root
+      - name: Typecheck shared & customer-web
+        run: |
+          npm run typecheck:shared
+          npm run typecheck:web
+      - name: Build Customer Web
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: npm run build:web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: customer-web-dist
+          path: apps/customer-web/dist
+
+  build-flutter-android:
+    name: Build Restaurant App (Android APK & AAB)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/restaurant-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+      - name: Ensure Android project scaffold
+        run: |
+          if [ ! -f android/gradlew ]; then
+            flutter create . --platforms=android --org=com.restaurant.pos --project-name=restaurant_app
+          fi
+      - name: Get Flutter packages
+        run: flutter pub get
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-infos
+      - name: Build Release APK
+        run: |
+          flutter build apk --release \
+            --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
+            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }} \
+            --dart-define=CUSTOMER_WEB_URL=${{ secrets.CUSTOMER_WEB_URL }}
+      - name: Build Release App Bundle (AAB)
+        run: |
+          flutter build appbundle --release \
+            --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
+            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }} \
+            --dart-define=CUSTOMER_WEB_URL=${{ secrets.CUSTOMER_WEB_URL }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: restaurant-app-android-apk
+          path: apps/restaurant-app/build/app/outputs/flutter-apk/app-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: restaurant-app-android-aab
+          path: apps/restaurant-app/build/app/outputs/bundle/release/app-release.aab
+
+  build-flutter-ipados:
+    name: Build Restaurant App (iPadOS / iOS)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: apps/restaurant-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+      - name: Ensure iOS/iPadOS project scaffold
+        run: |
+          if [ ! -d ios/Runner.xcodeproj ]; then
+            flutter create . --platforms=ios --org=com.restaurant.pos --project-name=restaurant_app
+          fi
+      - name: Get Flutter packages
+        run: flutter pub get
+      - name: Build iPadOS Simulator App
+        run: |
+          flutter build ios --simulator \
+            --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
+            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }} \
+            --dart-define=CUSTOMER_WEB_URL=${{ secrets.CUSTOMER_WEB_URL }}
+      - name: Build unsigned iPadOS/iOS IPA (no codesign)
+        run: |
+          flutter build ios --release --no-codesign \
+            --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
+            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }} \
+            --dart-define=CUSTOMER_WEB_URL=${{ secrets.CUSTOMER_WEB_URL }}
+          mkdir -p build/ios/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa && zip -r ../restaurant-app-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: restaurant-app-ipados-sim
+          path: apps/restaurant-app/build/ios/iphonesimulator/Runner.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: restaurant-app-ipados-unsigned-ipa
+          path: apps/restaurant-app/build/ios/restaurant-app-unsigned.ipa
